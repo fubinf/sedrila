@@ -34,7 +34,7 @@ def maintainer_command():
 )
 @click.option(
     "--batch", is_flag=True, default=False,
-    help="Use batch/CI-friendly output: concise output, only show failures, complete error list at end",
+    help="batch operation: parallel checking, less verbose output",
 )
 @click.option(
     "--check", type=str, default="all",
