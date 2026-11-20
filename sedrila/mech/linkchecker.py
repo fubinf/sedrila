@@ -53,7 +53,10 @@ class LinkCheckResult:
 
 class LinkExtractor:
     """Extracts external links from Markdown content."""
-    # Regex patterns for different link formats
+    # Regex patterns for different link formats.
+    # WARNING: adjust-linkspec-403.py (a stand-alone script kept outside this repo) contains copies of
+    # MARKDOWN_LINK_PATTERN, HREF_MACRO_PATTERN, LINK_SPEC_COMMENT_PATTERN and LINK_SPEC_MAX_DISTANCE.
+    # If you change any of them, adapt that script accordingly!
     MARKDOWN_LINK_PATTERN = r'\[([^\]]*)\]\(((?:[^)(]|\((?:[^)(])*\))*)\)'
     HREF_MACRO_PATTERN = r'\[HREF::([^\]]+)\]'
     LINK_SPEC_COMMENT_PATTERN = r'<!--\s*@LINK_SPEC:\s*(.*?)\s*-->'
