@@ -528,3 +528,52 @@ def test_failed_links_sorted_by_url_in_report():
     ]
     urls = [row.split("|")[2].strip() for row in rows]
     assert urls == sorted(urls), "Failed links should be sorted alphabetically by URL"
+
+
+@pytest.mark.parametrize("gap, expect_rule", [(0, True), (1, True), (2, False)])
+def test_link_spec_distance(tmp_path, gap, expect_rule):
+    """A @LINK_SPEC applies only if the link is on its line or at most two lines below."""
+    markdown = "<!-- @LINK_SPEC: status=403 -->\n" + "text\n" * gap + f"[X]({TEST_URL_EXAMPLE})\n"
+    path = write_markdown(tmp_path, markdown)
+    links = linkchecker.LinkExtractor().extract_links_from_file(path)
+    assert len(links) == 1
+    assert (links[0].validation_rule is not None) == expect_rule
+
+
+def test_link_spec_does_not_leak_past_nonexternal_link(tmp_path):
+    markdown = f"""<!-- @LINK_SPEC: status=403 -->
+[internal](other.md)
+text
+text
+text
+[X]({TEST_URL_EXAMPLE})
+"""
+    path = write_markdown(tmp_path, markdown)
+    links = linkchecker.LinkExtractor().extract_links_from_file(path)
+    assert [l.validation_rule for l in links] == [None]
+
+
+def test_link_spec_applies_in_text_order_on_same_line(tmp_path):
+    markdown = f"[A]({TEST_URL_EXAMPLE}) <!-- @LINK_SPEC: status=403 --> [HREF::{TEST_URL_SEDRILA}]\n"
+    path = write_markdown(tmp_path, markdown)
+    by_url = {l.url: l for l in linkchecker.LinkExtractor().extract_links_from_file(path)}
+    assert by_url[TEST_URL_EXAMPLE].validation_rule is None
+    assert by_url[TEST_URL_SEDRILA].validation_rule.expected_status == 403
+
+
+def test_link_spec_value_may_contain_dash(tmp_path):
+    path = write_markdown(tmp_path, f'<!-- @LINK_SPEC: content="foo-bar" -->[X]({TEST_URL_EXAMPLE})\n')
+    links = linkchecker.LinkExtractor().extract_links_from_file(path)
+    assert links[0].validation_rule.required_text == "foo-bar"
+
+
+def test_content_failures_are_reported_for_every_occurrence():
+    reporter = linkchecker.LinkCheckReporter()
+    msg = "Required text 'abc' not found"
+    results = [linkchecker.LinkCheckResult(
+        link=linkchecker.ExternalLink("https://example.com/p", "p", f"f{i}.md", 3), success=False,
+        status_code=200, error_message=msg) for i in (1, 2)]
+    assert reporter._categorize_error(results[0]) == "content"
+    report = reporter.render_markdown_report(results, max_workers=1)
+    assert report.count(msg) >= 4  # table row and per-file list, for both occurrences
+    assert "f1.md" in report and "f2.md" in report

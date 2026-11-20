@@ -56,7 +56,8 @@ class LinkExtractor:
     # Regex patterns for different link formats
     MARKDOWN_LINK_PATTERN = r'\[([^\]]*)\]\(((?:[^)(]|\((?:[^)(])*\))*)\)'
     HREF_MACRO_PATTERN = r'\[HREF::([^\]]+)\]'
-    LINK_SPEC_COMMENT_PATTERN = r'<!--\s*@LINK_SPEC:\s*([^-]+)\s*-->'
+    LINK_SPEC_COMMENT_PATTERN = r'<!--\s*@LINK_SPEC:\s*(.*?)\s*-->'
+    LINK_SPEC_MAX_DISTANCE = 2  # a @LINK_SPEC must be on the link's line or at most this many lines above it
     
     def __init__(self):
         self.markdown_regex = re.compile(self.MARKDOWN_LINK_PATTERN)
@@ -73,26 +74,41 @@ class LinkExtractor:
             return []
         links = []
         lines = content.split('\n')
-        current_validation_rule = None
+        rule: typing.Optional[LinkValidationRule] = None  # pending rule, applies to the next link only
+        rule_line = 0  # line number of the pending rule's @LINK_SPEC
         for line_num, line in enumerate(lines, 1):
+            if rule and line_num - rule_line > self.LINK_SPEC_MAX_DISTANCE:
+                self._warn_unused_rule(filepath, rule_line)
+                rule = None
             # Check for @LINK_SPEC comments
+            spec_end = 0  # links starting before this position on this line are not covered by a spec on it
             link_spec_match = self.link_spec_regex.search(line)
             if link_spec_match:
-                current_validation_rule = self._parse_validation_rule(link_spec_match.group(1))
-                line = self.link_spec_regex.sub('', line)  # a link may follow on the same line
-            # Extract standard Markdown links: [text](url)
-            for match in self.markdown_regex.finditer(line):
-                text, url = match.groups()
-                if self._is_external_url(url):
-                    links.append(ExternalLink(url, text, filepath, line_num, current_validation_rule))
-                    current_validation_rule = None  # Rule applies to next link only
-            # Extract HREF macro links: [HREF::url]
-            for match in self.href_macro_regex.finditer(line):
-                url = match.group(1)
-                if self._is_external_url(url):
-                    links.append(ExternalLink(url, url, filepath, line_num, current_validation_rule))
-                    current_validation_rule = None  # Rule applies to next link only
+                if rule:
+                    self._warn_unused_rule(filepath, rule_line)
+                rule = self._parse_validation_rule(link_spec_match.group(1))
+                rule_line = line_num
+                spec_end = link_spec_match.end()
+                # blank out the comment (keeping positions); a link may follow on the same line
+                line = self.link_spec_regex.sub(lambda m: ' ' * len(m.group(0)), line)
+            # Find standard Markdown links [text](url) and HREF macro links [HREF::url]; take them in text order
+            found = [(m.start(), m.group(1), m.group(2)) for m in self.markdown_regex.finditer(line)]
+            found += [(m.start(), m.group(1), m.group(1)) for m in self.href_macro_regex.finditer(line)]
+            for start, text, url in sorted(found):
+                if not self._is_external_url(url):
+                    continue
+                link_rule = None
+                if rule and start >= spec_end:
+                    link_rule, rule = rule, None  # Rule applies to next link only
+                links.append(ExternalLink(url, text, filepath, line_num, link_rule))
+        if rule:
+            self._warn_unused_rule(filepath, rule_line)
         return links
+    
+    @staticmethod
+    def _warn_unused_rule(filepath: str, line_num: int):
+        base.warning(f"{filepath}:{line_num}: @LINK_SPEC is not followed by an external link within "
+                     f"{LinkExtractor.LINK_SPEC_MAX_DISTANCE} lines and is ignored")
     
     @staticmethod
     def _is_external_url(url: str) -> bool:
@@ -464,9 +480,11 @@ class LinkCheckReporter:
         Prefers HTTP status codes taken directly from the response. Falls back to
         parsing the error message only when no status code is available.
         """
+        error_message = result.error_message or ""
+        if error_message.startswith(('Required text', 'Could not decode')):  # no status problem
+            return 'content'  # a failed content= check must not masquerade as the (possibly 200) status code
         if result.status_code:
             return str(result.status_code)
-        error_message = result.error_message or ""
         error_lower = error_message.lower()
         if not error_message:
             return 'other'
@@ -527,12 +545,14 @@ class LinkCheckReporter:
             lines.append("Either fix the link or ignore the error by placing "
                          "`<!-- @LINK_SPEC: status=403 -->` (etc.) directly in front of the link.  \n"
                          f"See the [@LINK_SPEC documentation]({linkspec_url}).\n\n")
-            lines.append("| Status | URL | File | Line |\n")
-            lines.append("|------------|-----|------|------|\n")
+            lines.append("| Status | URL | File | Line | Error |\n")
+            lines.append("|------------|-----|------|------|-------|\n")
             for result in sorted(failed_results, key=lambda r: (r.link.url, r.link.source_file, r.link.line_number)):
                 link = result.link
                 error_type = self._categorize_error(result)
-                lines.append(f"| {error_type} | {link.url} | {link.source_file} | {link.line_number} |\n")
+                error_text = (result.error_message or "").replace("|", "\\|")
+                lines.append(f"| {error_type} | {link.url} | {link.source_file} | {link.line_number} "
+                             f"| {error_text} |\n")
             lines.append("\n")
         # Links by file
         lines.append("## Failed Links by Source File\n\n")
@@ -545,7 +565,8 @@ class LinkCheckReporter:
                 lines.append(f"### {file_path}\n\n")
                 for result in sorted(file_results, key=lambda x: x.link.line_number):
                     status = self._categorize_error(result)
-                    lines.append(f"  [{status}] {result.link.line_number}: {result.link.url}\n")
+                    lines.append(f"  [{status}] {result.link.line_number}: {result.link.url}"
+                                 f"  ({result.error_message})\n")
                 lines.append("\n")
         
         return "".join(lines)

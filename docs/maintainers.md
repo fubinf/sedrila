@@ -64,7 +64,8 @@ See there for example configuration and output.
 
 **Custom rules:** By default, links are considered successful if they return 2xx or 3xx status codes.
 You can specify custom validation rules using HTML comments before links.
-A validation rule applies only to the next link after it, whether on a following line or later on the same line.
+A validation rule applies only to the next link after it, which must be on the same line
+or at most two lines below the `@LINK_SPEC` comment; otherwise the rule is ignored (with a warning).
 Syntax:
 
 ```markdown
