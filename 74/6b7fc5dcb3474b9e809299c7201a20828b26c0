@@ -1,0 +1,26 @@
+docs/maintainers.md
+  s_9e80651add1b3f::t_8df83ed4c2dc4b 93,95,97-98
+  s_9e80651add1b3f::t_0d2c0b9ed4f512 94,96
+sedrila/mech/linkchecker.py
+  s_9e80651add1b3f::t_0d2c0b9ed4f512 10,26-27,31,59,142-144,227-228,264,268-269,272,280-304,418-419,513-514
+  s_9e80651add1b3f::t_8df83ed4c2dc4b 22-25
+sedrila/tests/linkchecker_test.py
+  s_9e80651add1b3f::t_0d2c0b9ed4f512 5,9,582-607,610-627,634-643
+  s_9e80651add1b3f::t_8df83ed4c2dc4b 608-609,628-633
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "746b7fc5dcb3474b9e809299c7201a20828b26c0",
+  "prompts": {},
+  "sessions": {
+    "s_9e80651add1b3f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ee83c631-bbd0-4708-824d-606cceee9263",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Lutz Prechelt <prechelt@inf.fu-berlin.de>"
+    }
+  }
+}
