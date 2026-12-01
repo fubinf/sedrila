@@ -92,7 +92,8 @@ Available rule parameters:
   although the link works just fine in the webbrowser.
 - `status=timeout`, `status=network`: Expect that no HTTP response arrives,
   for the reason named as in the report's Status column:
-  the request times out or the network connection fails (this includes certificate problems).
+  the request times out or the network connection fails 
+  (this includes certificate problems; try `ignore_cert=true` first!).
   The link counts as successful only if exactly this happens; any HTTP response is then a failure.
   The report's `no domain` (DNS says the host name does not exist) cannot be expected:
   such links must be removed or replaced.
