@@ -90,6 +90,12 @@ Available rule parameters:
 - `status=N`: Expect specific HTTP status code (e.g., `status=404` for intentionally broken links).
   Many servers block requests from bots like the link checker, so `status=403` will often be needed
   although the link works just fine in the webbrowser.
+- `status=timeout`, `status=network`: Expect that no HTTP response arrives,
+  for the reason named as in the report's Status column:
+  the request times out or the network connection fails (this includes certificate problems).
+  The link counts as successful only if exactly this happens; any HTTP response is then a failure.
+  The report's `no domain` (DNS says the host name does not exist) cannot be expected:
+  such links must be removed or replaced.
 - `content="text"`: Verify page contains the given text (triggers GET request instead of HEAD)
 - `timeout=N`: Use custom timeout in seconds (default: 20)
 - `ignore_cert=true`: Skip certificate validation

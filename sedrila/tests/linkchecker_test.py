@@ -2,9 +2,11 @@
 import contextlib
 import itertools
 import os
+import socket
 import tempfile
 import textwrap # for code format
 import pytest
+import urllib3
 
 import sedrila.base.base as b
 import sedrila.base.cache as cache
@@ -577,3 +579,65 @@ def test_content_failures_are_reported_for_every_occurrence():
     report = reporter.render_markdown_report(results, max_workers=1)
     assert report.count(msg) >= 4  # table row and per-file list, for both occurrences
     assert "f1.md" in report and "f2.md" in report
+
+
+def raised_connection_error(cause: Exception) -> Exception:
+    """A requests ConnectionError wrapping cause in the same layers as requests/urllib3 use."""
+    wrapper = urllib3.exceptions.MaxRetryError(None, TEST_URL_EXAMPLE, reason=cause)
+    return linkchecker.requests.exceptions.ConnectionError(wrapper)
+
+
+def dns_error(errno: int) -> Exception:
+    reason = urllib3.exceptions.NewConnectionError(None, "Failed to resolve")
+    reason.__cause__ = socket.gaierror(errno, "some resolver message")
+    return raised_connection_error(reason)
+
+
+OUTCOMES = {
+    'timeout': lambda: linkchecker.requests.exceptions.ConnectTimeout("timed out"),
+    'network': lambda: raised_connection_error(
+        urllib3.exceptions.NewConnectionError(None, "Connection refused")),
+    'no domain': lambda: dns_error(socket.EAI_NONAME),
+    '200': lambda: None,  # a normal response
+}
+
+
+@pytest.mark.parametrize("outcome", OUTCOMES)
+@pytest.mark.parametrize("expected", [None, *linkchecker.NON_HTTP_STATUSES])
+def test_non_http_status_rule(tmp_path, monkeypatch, expected, outcome):
+    """status=timeout/network succeed for exactly that outcome; the report names the outcome."""
+    spec = f'<!-- @LINK_SPEC: status={expected} -->' if expected else ""
+    path = write_markdown(tmp_path, f"{spec}[X]({TEST_URL_EXAMPLE}) [Y]({TEST_URL_SEDRILA})\n")
+    links = linkchecker.LinkExtractor().extract_links_from_file(path)[:1]
+
+    def fake_request(self, method, url, **_kwargs):
+        error = OUTCOMES[outcome]()
+        if error:
+            raise error
+        return FakeResponse(url, status_code=200)
+
+    monkeypatch.setattr(linkchecker.requests.Session, "request", fake_request)
+    monkeypatch.setattr(linkchecker.time, "sleep", lambda _seconds: None)
+    result = linkchecker.LinkChecker().check_links(links * 2, show_progress=False)[1]  # a duplicate
+    expect_success = outcome == expected or (expected is None and outcome == '200')
+    assert result.success is expect_success
+    if expect_success:
+        assert result.error_message is None
+    else:
+        assert linkchecker.LinkCheckReporter()._categorize_error(result) == outcome
+
+
+def test_no_domain_cannot_be_expected(tmp_path):
+    path = write_markdown(tmp_path, f'<!-- @LINK_SPEC: status="no domain" -->[X]({TEST_URL_EXAMPLE})\n')
+    links = linkchecker.LinkExtractor().extract_links_from_file(path)
+    assert links[0].validation_rule.expected_status is None
+
+
+def test_temporary_dns_failure_is_not_no_domain(monkeypatch):
+    def fake_request(self, method, url, **_kwargs):
+        raise dns_error(socket.EAI_AGAIN)
+
+    monkeypatch.setattr(linkchecker.requests.Session, "request", fake_request)
+    link = linkchecker.ExternalLink(TEST_URL_EXAMPLE, "X", "test.md", 1)
+    result = linkchecker.LinkChecker(max_retries=0).check_link(link)
+    assert result.error_category == 'network'

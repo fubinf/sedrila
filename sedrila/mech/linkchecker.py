@@ -7,6 +7,7 @@ from markdown files in SeDriLa tasks.
 import concurrent.futures
 import os
 import re
+import socket
 import threading
 import time
 import typing
@@ -18,10 +19,16 @@ import sedrila.base.base as base
 
 import sedrila.base2.constants as c
 
+# values of the report's Status column for failures without HTTP status code that
+# can be expected via @LINK_SPEC status= just like a status code.
+# 'no domain' (hardcoded below!) is deliberately not among them: such links must be removed or replaced.
+NON_HTTP_STATUSES = ('timeout', 'network')
+
+
 @dataclass
 class LinkValidationRule:
     """Custom validation rule for a specific link."""
-    expected_status: typing.Optional[int] = None
+    expected_status: typing.Union[int, str, None] = None  # str: one of NON_HTTP_STATUSES
     required_text: typing.Optional[str] = None
     ignore_cert: bool = False
     timeout: typing.Optional[int] = None
@@ -49,6 +56,7 @@ class LinkCheckResult:
     error_message: typing.Optional[str] = None
     response_time: typing.Optional[float] = None
     redirect_url: typing.Optional[str] = None
+    error_category: typing.Optional[str] = None  # set if the request raised an exception
 
 
 class LinkExtractor:
@@ -131,6 +139,9 @@ class LinkExtractor:
                 key = key.strip().lower()
                 value = value.strip().strip('"\'')
                 if key == 'status':
+                    if value.lower() in NON_HTTP_STATUSES:
+                        rule.expected_status = value.lower()
+                        continue
                     try:
                         rule.expected_status = int(value)
                     except ValueError:
@@ -213,7 +224,8 @@ class LinkChecker:
                 expected_status = link.validation_rule.expected_status if link.validation_rule else None
                 if expected_status:
                     status_ok = response.status_code == expected_status
-                    msg_body = f"Expected HTTP {expected_status}, got {response.status_code}"
+                    expected_text = f"HTTP {expected_status}" if isinstance(expected_status, int) else expected_status
+                    msg_body = f"Expected {expected_text}, got {response.status_code}"
                     error_message = None if status_ok else msg_body
                 else:
                     # Default: consider 2xx and 3xx status codes as success
@@ -249,26 +261,15 @@ class LinkChecker:
                 )
             except requests.exceptions.Timeout:
                 if attempt == self.max_retries:
-                    return LinkCheckResult(
-                        link=link,
-                        success=False,
-                        error_message="Connection timeout"
-                    )
+                    return self._exception_result(link, "Connection timeout", 'timeout')
                 time.sleep(1 * (attempt + 1))
             except requests.exceptions.ConnectionError as e:
                 if attempt == self.max_retries:
-                    return LinkCheckResult(
-                        link=link,
-                        success=False,
-                        error_message=f"Connection error: {str(e)}"
-                    )
+                    category = 'no domain' if self._is_unknown_domain(e) else None
+                    return self._exception_result(link, f"Connection error: {str(e)}", category)
                 time.sleep(1 * (attempt + 1))
             except requests.exceptions.RequestException as e:
-                return LinkCheckResult(
-                    link=link,
-                    success=False,
-                    error_message=f"Request error: {str(e)}"
-                )
+                return self._exception_result(link, f"Request error: {str(e)}")
         # This should never be reached, but just in case
         return LinkCheckResult(
             link=link,
@@ -276,6 +277,31 @@ class LinkChecker:
             error_message="Unknown error after all retries"
         )
     
+    @staticmethod
+    def _exception_result(link: ExternalLink, error_message: str,
+                          category: typing.Optional[str] = None) -> LinkCheckResult:
+        """Result for a request without response; a success iff its category is the expected status."""
+        result = LinkCheckResult(link=link, success=False, error_message=error_message)
+        result.error_category = category or LinkCheckReporter()._categorize_error(result)
+        if link.validation_rule and link.validation_rule.expected_status == result.error_category:
+            result.success = True
+            result.error_message = None
+        return result
+
+    @staticmethod
+    def _is_unknown_domain(error: BaseException) -> bool:
+        """Whether DNS reported that the host name does not exist (as opposed to, say, being unreachable)."""
+        pending, seen = [error], set()
+        while pending:  # the gaierror is wrapped in several layers of requests/urllib3 exceptions
+            e = pending.pop()
+            if not isinstance(e, BaseException) or id(e) in seen:
+                continue
+            seen.add(id(e))
+            if isinstance(e, socket.gaierror):
+                return e.errno == socket.EAI_NONAME
+            pending += [*e.args, getattr(e, 'reason', None), e.__cause__, e.__context__]
+        return False
+
     def _wait_for_host_delay(self, url: str):
         """Wait for appropriate delay based on host to avoid anti-crawling mechanisms."""
         host = urlparse(url).netloc.lower()
@@ -389,7 +415,8 @@ class LinkChecker:
                 status_code=original_result.status_code,
                 error_message=original_result.error_message,
                 response_time=original_result.response_time,
-                redirect_url=original_result.redirect_url
+                redirect_url=original_result.redirect_url,
+                error_category=original_result.error_category
             ))
         return all_results
 
@@ -483,6 +510,8 @@ class LinkCheckReporter:
         Prefers HTTP status codes taken directly from the response. Falls back to
         parsing the error message only when no status code is available.
         """
+        if result.error_category:
+            return result.error_category
         error_message = result.error_message or ""
         if error_message.startswith(('Required text', 'Could not decode')):  # no status problem
             return 'content'  # a failed content= check must not masquerade as the (possibly 200) status code
