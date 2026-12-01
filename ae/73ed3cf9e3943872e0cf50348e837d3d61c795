@@ -1,0 +1,14 @@
+docs/maintainers.md
+  h_d0282f9e63604d 95-96
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ae73ed3cf9e3943872e0cf50348e837d3d61c795",
+  "prompts": {},
+  "humans": {
+    "h_d0282f9e63604d": {
+      "author": "Lutz Prechelt <prechelt@inf.fu-berlin.de>"
+    }
+  }
+}
